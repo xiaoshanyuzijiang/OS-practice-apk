@@ -97,12 +97,15 @@ fun AiChatScreen(
         content = buildString {
             append(prefManager.chatSystemPrompt)
             append("\n\n")
+            append("题型: ${question.typeLabel}\n")
             append("题目: ${question.question}\n")
-            append("选项:\n")
-            question.options.entries.sortedBy { it.key }.forEach { (k, v) ->
-                append("$k. $v\n")
+            if (question.options.isNotEmpty()) {
+                append("选项:\n")
+                question.options.entries.sortedBy { it.key }.forEach { (k, v) ->
+                    append("$k. $v\n")
+                }
             }
-            append("正确答案: ${question.answer}\n")
+            append("正确答案: ${question.answer.ifBlank { "暂无标准答案" }}\n")
             if (!question.explanationText.isNullOrBlank()) {
                 append("参考解析: ${question.explanationText}")
             }

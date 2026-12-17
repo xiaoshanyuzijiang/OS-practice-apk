@@ -7,6 +7,7 @@ import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
@@ -43,8 +44,18 @@ data class QuestionBankEntity(
 @Entity(tableName = "wrong_answers", indices = [Index("questionId")])
 data class WrongAnswerEntity(
     @PrimaryKey val id: Long, // snowflake ID
-    val questionId: Long, // FK → questions.id
+    val questionId: Long, // FK -> questions.id
     val note: String? = null,
+    val wrongCount: Int = 1,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+// ==================== Favorite Entity ====================
+
+@Entity(tableName = "favorites")
+data class FavoriteEntity(
+    @PrimaryKey val questionId: Long, // FK -> questions.id
+    val label: String = "默认收藏",
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -53,7 +64,7 @@ data class WrongAnswerEntity(
 @Entity(tableName = "custom_explanations", indices = [Index("questionId", unique = true)])
 data class CustomExplanationEntity(
     @PrimaryKey val id: Long, // snowflake ID
-    val questionId: Long, // FK → questions.id
+    val questionId: Long, // FK -> questions.id
     val content: String,
     val timestamp: Long = System.currentTimeMillis()
 )
@@ -63,7 +74,7 @@ data class CustomExplanationEntity(
 @Entity(tableName = "chat_messages", indices = [Index("questionId")])
 data class ChatMessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val questionId: Long, // FK → questions.id (snowflake ID)
+    val questionId: Long, // FK -> questions.id
     val role: String,
     val content: String,
     val timestamp: Long = System.currentTimeMillis()
@@ -87,10 +98,10 @@ data class QuizSummaryEntity(
 
 @Dao
 interface QuestionDao {
-    @Query("SELECT * FROM questions WHERE bankId = :bankId ORDER BY COALESCE(tag, year || '年' || month || '月'), number")
+    @Query("SELECT * FROM questions WHERE bankId = :bankId ORDER BY COALESCE(year, ''), COALESCE(tag, ''), number")
     fun getByBank(bankId: String): List<QuestionEntity>
 
-    @Query("SELECT * FROM questions ORDER BY COALESCE(tag, year || '年' || month || '月'), number")
+    @Query("SELECT * FROM questions ORDER BY COALESCE(year, ''), COALESCE(tag, ''), number")
     fun getAll(): List<QuestionEntity>
 
     @Query("SELECT COUNT(*) FROM questions WHERE bankId = :bankId")
@@ -129,8 +140,11 @@ interface QuestionDao {
     @Query("DELETE FROM questions WHERE bankId = :bankId")
     fun deleteAllByBank(bankId: String)
 
-    @Query("SELECT * FROM questions WHERE bankId = :bankId AND (question_text LIKE '%' || :query || '%' OR tag LIKE '%' || :query || '%' OR explanation LIKE '%' || :query || '%') ORDER BY COALESCE(tag, year || '年' || month || '月'), number")
+    @Query("SELECT * FROM questions WHERE bankId = :bankId AND (question_text LIKE '%' || :query || '%' OR tag LIKE '%' || :query || '%' OR year LIKE '%' || :query || '%' OR explanation LIKE '%' || :query || '%') ORDER BY COALESCE(year, ''), COALESCE(tag, ''), number")
     fun search(bankId: String, query: String): List<QuestionEntity>
+
+    @Query("SELECT * FROM questions WHERE question_text LIKE '%' || :query || '%' OR tag LIKE '%' || :query || '%' OR year LIKE '%' || :query || '%' OR explanation LIKE '%' || :query || '%' ORDER BY COALESCE(year, ''), COALESCE(tag, ''), number")
+    fun searchAll(query: String): List<QuestionEntity>
 
     @Query("SELECT * FROM questions WHERE id IN (:ids)")
     fun findByIds(ids: List<Long>): List<QuestionEntity>
@@ -179,6 +193,36 @@ interface WrongAnswerDao {
 
     @Update
     fun update(entity: WrongAnswerEntity)
+}
+
+@Dao
+interface FavoriteDao {
+    @Query("SELECT * FROM favorites ORDER BY timestamp DESC")
+    fun getAll(): List<FavoriteEntity>
+
+    @Query("SELECT questionId FROM favorites ORDER BY timestamp DESC")
+    fun getAllQuestionIds(): List<Long>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE questionId = :questionId)")
+    fun exists(questionId: Long): Boolean
+
+    @Query("SELECT * FROM favorites WHERE questionId = :questionId LIMIT 1")
+    fun findByQuestionId(questionId: Long): FavoriteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insert(entity: FavoriteEntity)
+
+    @Query("UPDATE favorites SET label = :label WHERE questionId = :questionId")
+    fun updateLabel(questionId: Long, label: String)
+
+    @Query("DELETE FROM favorites WHERE questionId = :questionId")
+    fun deleteByQuestionId(questionId: Long)
+
+    @Query("SELECT COUNT(*) FROM favorites WHERE questionId = :questionId")
+    fun countByQuestionId(questionId: Long): Int
+
+    @Query("DELETE FROM favorites")
+    fun deleteAll()
 }
 
 @Dao
@@ -248,17 +292,19 @@ interface QuizSummaryDao {
         QuestionEntity::class,
         QuestionBankEntity::class,
         WrongAnswerEntity::class,
+        FavoriteEntity::class,
         CustomExplanationEntity::class,
         ChatMessageEntity::class,
         QuizSummaryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun questionDao(): QuestionDao
     abstract fun bankDao(): QuestionBankDao
     abstract fun wrongAnswerDao(): WrongAnswerDao
+    abstract fun favoriteDao(): FavoriteDao
     abstract fun customExplanationDao(): CustomExplanationDao
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun quizSummaryDao(): QuizSummaryDao

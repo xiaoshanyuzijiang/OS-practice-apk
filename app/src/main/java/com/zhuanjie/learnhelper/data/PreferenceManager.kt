@@ -11,6 +11,7 @@ class PreferenceManager(context: Context) {
     companion object {
         const val DEFAULT_CHAT_PROMPT = "你是一位考试辅导老师。请简洁明了地解答学生关于以下题目的疑惑，回答要精炼，避免冗余。"
         const val DEFAULT_ANALYSIS_PROMPT = "你是一位考试辅导老师。请简洁地分析刷题结果，每个要点用1-2句话概括，不要展开过多。"
+        const val DEFAULT_EXTERNAL_AI_PROMPT = "请结合《操作系统》原理，用清晰简洁的步骤解答这道题，说明核心考点和常见易错点。"
     }
 
     // ==================== LLM Configs ====================
@@ -153,4 +154,22 @@ class PreferenceManager(context: Context) {
     var quizIsReciteMode: Boolean
         get() = prefs.getBoolean("quiz_is_recite", false)
         set(value) = prefs.edit().putBoolean("quiz_is_recite", value).apply()
+
+    // ==================== External AI Prompt Template & Filters ====================
+
+    var customAiPromptTemplate: String
+        get() = prefs.getString("custom_ai_prompt_template", null) ?: DEFAULT_EXTERNAL_AI_PROMPT
+        set(value) = prefs.edit().putString("custom_ai_prompt_template", value).apply()
+
+    var selectedPromptTemplateId: String
+        get() = prefs.getString("selected_prompt_template_id", "plain") ?: "plain"
+        set(value) = prefs.edit().putString("selected_prompt_template_id", value).apply()
+
+    var quizYearFilter: String
+        get() = prefs.getString("quiz_year_filter", "全部") ?: "全部"
+        set(value) = prefs.edit().putString("quiz_year_filter", value).apply()
+
+    var quizTypeFilter: String
+        get() = prefs.getString("quiz_type_filter", "全部") ?: "全部"
+        set(value) = prefs.edit().putString("quiz_type_filter", value).apply()
 }

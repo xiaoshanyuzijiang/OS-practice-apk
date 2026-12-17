@@ -3,6 +3,8 @@ package com.zhuanjie.learnhelper.ui.screen
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.zhuanjie.learnhelper.data.Question
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuestionEditScreen(
     question: Question?,  // null = new question
@@ -50,15 +52,17 @@ fun QuestionEditScreen(
     onBack: () -> Unit
 ) {
     val isNew = question == null
+    var year by remember { mutableStateOf(question?.year ?: "章节题库") }
     var tag by remember { mutableStateOf(question?.displayTag ?: "") }
     var number by remember { mutableStateOf(question?.number?.toString() ?: "") }
     var questionText by remember { mutableStateOf(question?.question ?: "") }
-    var type by remember { mutableStateOf(question?.type ?: "single") }
+    var type by remember { mutableStateOf(question?.typeCode ?: "single") }
     var answer by remember { mutableStateOf(question?.answer ?: "") }
     var explanation by remember { mutableStateOf(question?.explanationText ?: "") }
     var options by remember {
         mutableStateOf(
             question?.options?.entries?.sortedBy { it.key }?.map { it.key to it.value }
+                ?.takeIf { it.isNotEmpty() }
                 ?: listOf("A" to "", "B" to "", "C" to "", "D" to "")
         )
     }
@@ -68,17 +72,32 @@ fun QuestionEditScreen(
 
     BackHandler { onBack() }
 
+    val typeChoices = listOf(
+        "single" to "单选",
+        "multi" to "多选",
+        "judge" to "判断",
+        "fill" to "填空",
+        "essay" to "简答/计算"
+    )
+
     fun validate(): String? {
         if (number.isNotBlank() && number.toIntOrNull() == null) return "题号必须为数字或留空"
         if (questionText.isBlank()) return "题目内容不能为空"
-        if (options.size < 2) return "至少需要 2 个选项"
-        if (options.any { it.second.isBlank() }) return "选项内容不能为空"
-        if (answer.isBlank()) return "答案不能为空"
-        val validKeys = options.map { it.first }.toSet()
-        val answerChars = answer.uppercase().map { it.toString() }
-        if (answerChars.any { it !in validKeys }) return "答案包含无效选项: ${answerChars.filter { it !in validKeys }}"
-        if (type == "single" && answerChars.size > 1) return "单选题只能有一个答案"
-        if (type == "multi" && answerChars.size < 2) return "多选题至少选择 2 个答案"
+        if (type == "single" || type == "multi") {
+            if (options.size < 2) return "至少需要 2 个选项"
+            if (options.any { it.second.isBlank() }) return "选项内容不能为空"
+            if (answer.isNotBlank()) {
+                val validKeys = options.map { it.first }.toSet()
+                val answerChars = answer.uppercase().map { it.toString() }
+                if (answerChars.any { it !in validKeys }) return "答案包含无效选项: ${answerChars.filter { it !in validKeys }}"
+                if (type == "single" && answerChars.size > 1) return "单选题只能有一个答案"
+                if (type == "multi" && answerChars.size < 2) return "多选题至少选择 2 个答案"
+            }
+        } else if (type == "judge") {
+            if (answer.isNotBlank() && answer.uppercase() !in setOf("A", "B")) {
+                return "判断题答案应为 A(正确) 或 B(错误)，或留空"
+            }
+        }
         return null
     }
 
@@ -102,48 +121,57 @@ fun QuestionEditScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Basic info
             Text("基本信息", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
+                    value = year, onValueChange = { year = it },
+                    label = { Text("年份/分类") }, singleLine = true,
+                    placeholder = { Text("如: 2025 / 章节题库") },
+                    modifier = Modifier.weight(0.6f)
+                )
+                OutlinedTextField(
                     value = tag, onValueChange = { tag = it },
-                    label = { Text("标签") }, singleLine = true,
-                    placeholder = { Text("如: 操作系统、网络安全") },
+                    label = { Text("试卷/章节标签") }, singleLine = true,
+                    placeholder = { Text("如: 2025年期末A卷") },
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedTextField(
                     value = number, onValueChange = { number = it },
                     label = { Text("题号") }, singleLine = true,
-                    modifier = Modifier.weight(0.4f)
+                    modifier = Modifier.weight(0.35f)
                 )
             }
 
             Spacer(Modifier.height(12.dp))
 
-            // Type
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("题型: ", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.width(8.dp))
-                FilterChip(
-                    selected = type == "single",
-                    onClick = { type = "single" },
-                    label = { Text("单选") },
-                    modifier = Modifier.padding(end = 8.dp)
-                )
-                FilterChip(
-                    selected = type == "multi",
-                    onClick = { type = "multi" },
-                    label = { Text("多选") }
-                )
+            Text("题型", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                typeChoices.forEach { (code, label) ->
+                    FilterChip(
+                        selected = type == code,
+                        onClick = {
+                            type = code
+                            if (code == "judge") {
+                                options = listOf("A" to "正确 (√)", "B" to "错误 (×)")
+                            } else if ((code == "single" || code == "multi") && options.size < 2) {
+                                options = listOf("A" to "", "B" to "", "C" to "", "D" to "")
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
             }
 
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(Modifier.height(16.dp))
 
-            // Question text
             Text("题目内容", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -153,54 +181,55 @@ fun QuestionEditScreen(
                 minLines = 3, maxLines = 8
             )
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
+            if (type == "single" || type == "multi") {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(16.dp))
 
-            // Options
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("选项", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                if (options.size < 8) {
-                    IconButton(onClick = {
-                        val nextKey = ('A' + options.size).toString()
-                        if (nextKey[0] <= 'H') {
-                            options = options + (nextKey to "")
-                        }
-                    }) {
-                        Icon(Icons.Default.Add, "添加选项")
-                    }
-                }
-            }
-
-            options.forEachIndexed { index, (key, value) ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "$key.",
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(28.dp)
-                    )
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { newVal ->
-                            options = options.toMutableList().also { it[index] = key to newVal }
-                        },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        placeholder = { Text("选项 $key 内容") }
-                    )
-                    if (options.size > 2) {
+                    Text("选项", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    if (options.size < 8) {
                         IconButton(onClick = {
-                            options = options.toMutableList().also { it.removeAt(index) }
-                                .mapIndexed { i, (_, v) -> ('A' + i).toString() to v }
+                            val nextKey = ('A' + options.size).toString()
+                            if (nextKey[0] <= 'H') {
+                                options = options + (nextKey to "")
+                            }
                         }) {
-                            Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
+                            Icon(Icons.Default.Add, "添加选项")
+                        }
+                    }
+                }
+
+                options.forEachIndexed { index, (key, value) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "$key.",
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(28.dp)
+                        )
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { newVal ->
+                                options = options.toMutableList().also { it[index] = key to newVal }
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            placeholder = { Text("选项 $key 内容") }
+                        )
+                        if (options.size > 2) {
+                            IconButton(onClick = {
+                                options = options.toMutableList().also { it.removeAt(index) }
+                                    .mapIndexed { i, (_, v) -> ('A' + i).toString() to v }
+                            }) {
+                                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
@@ -208,20 +237,39 @@ fun QuestionEditScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            // Answer
-            OutlinedTextField(
-                value = answer,
-                onValueChange = { answer = it.uppercase() },
-                label = { Text(if (type == "multi") "答案 (如 BC)" else "答案 (如 B)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (type == "judge") {
+                Text("答案（可留空）", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = answer == "A", onClick = { answer = "A" }, label = { Text("A · 正确 (√)") })
+                    FilterChip(selected = answer == "B", onClick = { answer = "B" }, label = { Text("B · 错误 (×)") })
+                    FilterChip(selected = answer.isBlank(), onClick = { answer = "" }, label = { Text("暂留空") })
+                }
+            } else {
+                OutlinedTextField(
+                    value = answer,
+                    onValueChange = {
+                        answer = if (type == "single" || type == "multi") it.uppercase() else it
+                    },
+                    label = {
+                        Text(
+                            when (type) {
+                                "multi" -> "答案 (如 BC，可留空)"
+                                "single" -> "答案 (如 B，可留空)"
+                                else -> "参考答案 (可留空)"
+                            }
+                        )
+                    },
+                    minLines = if (type == "essay") 3 else 1,
+                    maxLines = if (type == "essay") 8 else 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(Modifier.height(16.dp))
 
-            // Explanation
             Text("解析", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -233,7 +281,6 @@ fun QuestionEditScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // Save button
             Button(
                 onClick = {
                     val error = validate()
@@ -241,14 +288,21 @@ fun QuestionEditScreen(
                         scope.launch { snackbarHostState.showSnackbar(error) }
                         return@Button
                     }
+                    val finalOptions = when (type) {
+                        "judge" -> mapOf("A" to "正确 (√)", "B" to "错误 (×)")
+                        "fill", "essay" -> emptyMap()
+                        else -> options.associate { it.first to it.second.trim() }
+                    }
                     val q = Question(
                         tag = tag.trim(),
+                        year = year.trim().ifBlank { null },
                         number = number.trim().toIntOrNull() ?: 0,
                         question = questionText.trim(),
-                        options = options.associate { it.first to it.second.trim() },
-                        answer = answer.trim().uppercase(),
+                        options = finalOptions,
+                        answer = if (type == "single" || type == "multi" || type == "judge") answer.trim().uppercase() else answer.trim(),
                         explanation = explanation.trim().ifBlank { null },
-                        type = type
+                        type = type,
+                        dbId = question?.dbId ?: 0L
                     )
                     onSave(q)
                 },

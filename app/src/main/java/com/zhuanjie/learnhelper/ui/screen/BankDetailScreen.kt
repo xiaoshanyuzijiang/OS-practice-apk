@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zhuanjie.learnhelper.data.BankManager
+import com.zhuanjie.learnhelper.data.PreferenceManager
 import com.zhuanjie.learnhelper.data.Question
 import com.zhuanjie.learnhelper.data.QuestionBank
 import com.zhuanjie.learnhelper.data.RelatedDataCount
@@ -53,19 +56,29 @@ import com.zhuanjie.learnhelper.data.RelatedDataCount
 fun BankDetailScreen(
     bank: QuestionBank,
     bankManager: BankManager,
+    prefManager: PreferenceManager,
     onBack: () -> Unit,
     onEditQuestion: (Question) -> Unit,
-    onAddQuestion: (String) -> Unit // bankId
+    onAddQuestion: (String) -> Unit
 ) {
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedYear by rememberSaveable { mutableStateOf("全部") }
+    var selectedType by rememberSaveable { mutableStateOf("全部") }
     var showDeleteDialog by remember { mutableStateOf<Question?>(null) }
     var deleteRelatedData by remember { mutableStateOf<RelatedDataCount?>(null) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var promptTargetQuestion by remember { mutableStateOf<Question?>(null) }
 
     val questions = remember(refreshTrigger) { bankManager.loadQuestions(bank.id) }
-    val filtered = remember(refreshTrigger, searchQuery) {
+    val favoriteIds = remember(refreshTrigger) { bankManager.getFavoriteQuestionIds() }
+
+    val searched = remember(refreshTrigger, searchQuery) {
         if (searchQuery.isBlank()) questions
         else bankManager.searchQuestions(bank.id, searchQuery)
+    }
+    val filtered = remember(searched, selectedYear, selectedType) {
+        filterQuestionsByYearAndType(searched, selectedYear, selectedType)
     }
 
     BackHandler { onBack() }
@@ -77,7 +90,7 @@ fun BankDetailScreen(
                     Column {
                         Text(bank.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${questions.size} 题",
+                            "显示 ${filtered.size} / ${questions.size} 题",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -86,6 +99,14 @@ fun BankDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { showExportDialog = true },
+                        enabled = filtered.isNotEmpty()
+                    ) {
+                        Icon(Icons.Default.Share, "导出当前筛选题目")
                     }
                 }
             )
@@ -97,17 +118,25 @@ fun BankDetailScreen(
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            // Search bar
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                placeholder = { Text("搜索题目、标签、解析...") },
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                placeholder = { Text("搜索题干、年份、标签、解析...") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 singleLine = true,
                 shape = MaterialTheme.shapes.large
+            )
+
+            YearTypeFilterBar(
+                allQuestions = questions,
+                selectedYear = selectedYear,
+                selectedType = selectedType,
+                onYearSelected = { selectedYear = it },
+                onTypeSelected = { selectedType = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
 
             if (filtered.isEmpty()) {
@@ -117,19 +146,26 @@ fun BankDetailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        if (searchQuery.isNotBlank()) "没有匹配的题目" else "题库为空",
+                        if (searchQuery.isNotBlank() || selectedYear != "全部" || selectedType != "全部") "没有匹配的题目" else "题库为空",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 80.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 80.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(filtered, key = { it.dbId }) { question ->
+                        val isFav = question.dbId in favoriteIds
                         QuestionListItem(
                             question = question,
+                            isFavorite = isFav,
+                            onToggleFavorite = {
+                                bankManager.toggleFavorite(question.dbId)
+                                refreshTrigger++
+                            },
+                            onOpenPrompt = { promptTargetQuestion = question },
                             onEdit = { onEditQuestion(question) },
                             onDelete = {
                                 deleteRelatedData = bankManager.getRelatedDataCount(question.dbId)
@@ -142,11 +178,39 @@ fun BankDetailScreen(
         }
     }
 
-    // Delete confirmation with related data info
+    if (showExportDialog) {
+        val customNotes = remember(filtered) {
+            bankManager.getCustomExplanationMap(filtered.map { it.dbId })
+        }
+        val subtitle = buildString {
+            append(bank.name)
+            if (selectedYear != "全部") append("_$selectedYear")
+            if (selectedType != "全部") append("_$selectedType")
+        }
+        ExportQuestionsDialog(
+            title = subtitle,
+            defaultFileBaseName = subtitle,
+            questions = filtered,
+            customExplanations = customNotes,
+            onDismiss = { showExportDialog = false }
+        )
+    }
+
+    promptTargetQuestion?.let { q ->
+        val note = bankManager.getCustomExplanationMap(listOf(q.dbId))[q.dbId] ?: ""
+        AiPromptDialog(
+            question = q,
+            prefManager = prefManager,
+            customNote = note,
+            onDismiss = { promptTargetQuestion = null }
+        )
+    }
+
     showDeleteDialog?.let { question ->
         val related = deleteRelatedData
         val relatedInfo = if (related != null && related.hasAny) {
             val parts = mutableListOf<String>()
+            if (related.favoriteCount > 0) parts.add("收藏标记")
             if (related.chatCount > 0) parts.add("${related.chatCount} 条对话记录")
             if (related.wrongCount > 0) parts.add("错题标记")
             if (related.explanationCount > 0) parts.add("AI 解析")
@@ -179,60 +243,79 @@ fun BankDetailScreen(
 @Composable
 private fun QuestionListItem(
     question: Question,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onOpenPrompt: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                // Tag + number + type
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (question.displayTag.isNotBlank()) {
+        Column(modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp, end = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            question.displayTag,
+                            question.yearLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
                         )
-                        Text(" ", style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (question.number > 0) {
                         Text(
-                            "#${question.number}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (question.isMultiChoice) {
-                        Text(
-                            " 多选",
+                            question.typeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.tertiary
                         )
+                        if (question.displayTag.isNotBlank()) {
+                            Text(
+                                question.displayTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (question.number > 0) {
+                            Text(
+                                "#${question.number}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
+                    Text(
+                        question.question,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        "答案: ${question.answer.ifBlank { "暂无" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (question.hasStandardAnswer) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                // Question text
-                Text(
-                    question.question,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                // Answer
-                Text(
-                    "答案: ${question.answer}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF4CAF50),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            IconButton(onClick = onEdit) {
-                Icon(Icons.Default.Edit, "编辑", tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error)
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        Icons.Default.Star,
+                        "收藏",
+                        tint = if (isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    )
+                }
+                IconButton(onClick = onOpenPrompt) {
+                    Icon(Icons.Default.Share, "AI Prompt", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, "编辑", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, "删除", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }

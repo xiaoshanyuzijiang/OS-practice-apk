@@ -34,6 +34,7 @@ import com.zhuanjie.learnhelper.data.Question
 import com.zhuanjie.learnhelper.data.QuestionBank
 import com.zhuanjie.learnhelper.data.QuizResult
 import com.zhuanjie.learnhelper.data.RelatedDataCount
+import com.zhuanjie.learnhelper.data.SummaryManager
 import com.zhuanjie.learnhelper.network.QwenApi
 import com.zhuanjie.learnhelper.ui.screen.AiChatScreen
 import com.zhuanjie.learnhelper.ui.screen.BankDetailScreen
@@ -42,7 +43,6 @@ import com.zhuanjie.learnhelper.ui.screen.QuestionEditScreen
 import com.zhuanjie.learnhelper.ui.screen.QuizResultScreen
 import com.zhuanjie.learnhelper.ui.screen.QuizScreen
 import com.zhuanjie.learnhelper.ui.screen.SettingsScreen
-import com.zhuanjie.learnhelper.data.SummaryManager
 import com.zhuanjie.learnhelper.ui.screen.SummaryScreen
 import com.zhuanjie.learnhelper.ui.theme.LearnHelperTheme
 
@@ -63,7 +63,7 @@ enum class AppTab(
     val icon: ImageVector
 ) {
     QUIZ("刷题", Icons.Default.Edit),
-    SUMMARY("总结", Icons.Default.Star),
+    SUMMARY("错题·收藏", Icons.Default.Star),
     SETTINGS("设置", Icons.Default.Settings)
 }
 
@@ -85,8 +85,10 @@ fun LearnHelperApp() {
     // Overlay screens
     var showAiChat by rememberSaveable { mutableStateOf(false) }
     var aiChatQuestionDbId by rememberSaveable { mutableStateOf(0L) }
-    var showWrongReview by rememberSaveable { mutableStateOf(false) }
-    var wrongReviewQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
+    var showReviewOverlay by rememberSaveable { mutableStateOf(false) }
+    var reviewQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
+    var reviewTitle by rememberSaveable { mutableStateOf("错题复习") }
+    var reviewRemoveWrongOnCorrect by rememberSaveable { mutableStateOf(true) }
     var showQuizResult by rememberSaveable { mutableStateOf(false) }
     var quizResult by remember { mutableStateOf<QuizResult?>(null) }
     var showBankManager by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +107,10 @@ fun LearnHelperApp() {
     fun reloadQuestions() {
         questions = bankManager.loadQuestions(activeBankId)
         banks = bankManager.getBanks()
+        if (showReviewOverlay) {
+            val existingIds = questions.map { it.dbId }.toSet()
+            reviewQuestions = reviewQuestions.filter { it.dbId in existingIds }
+        }
     }
 
     val openAiChat: (Question) -> Unit = { question ->
@@ -132,7 +138,6 @@ fun LearnHelperApp() {
         showDeleteDialog = question
     }
 
-    // Edit/add from bank detail (uses specific bankId, not active)
     val onEditQuestionInBank: (String, Question) -> Unit = { bankId, question ->
         editingQuestion = question
         editingBankId = bankId
@@ -163,6 +168,7 @@ fun LearnHelperApp() {
                     QuizScreen(
                         questions = questions,
                         prefManager = prefManager,
+                        bankManager = bankManager,
                         onOpenAiChat = openAiChat,
                         onFinish = { result ->
                             quizResult = result
@@ -184,10 +190,13 @@ fun LearnHelperApp() {
                         summaryManager = summaryManager,
                         qwenApi = qwenApi,
                         isActive = currentTab == AppTab.SUMMARY,
+                        bankManager = bankManager,
                         onOpenAiChat = openAiChat,
-                        onStartReview = { wrongQuestions ->
-                            wrongReviewQuestions = wrongQuestions
-                            showWrongReview = true
+                        onStartReview = { list, title, removeOnCorrect ->
+                            reviewQuestions = list
+                            reviewTitle = title
+                            reviewRemoveWrongOnCorrect = removeOnCorrect
+                            showReviewOverlay = true
                         },
                         onEditQuestion = onEditQuestion,
                         onDeleteQuestion = onDeleteQuestion
@@ -204,19 +213,22 @@ fun LearnHelperApp() {
             }
         }
 
-        // Wrong review overlay
-        if (showWrongReview) {
+        // Wrong book / Favorites review overlay
+        if (showReviewOverlay) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 QuizScreen(
-                    questions = wrongReviewQuestions,
+                    questions = reviewQuestions,
                     prefManager = prefManager,
                     isReviewMode = true,
+                    reviewTitle = reviewTitle,
+                    removeWrongOnCorrect = reviewRemoveWrongOnCorrect,
+                    bankManager = bankManager,
                     onOpenAiChat = openAiChat,
-                    onBack = { showWrongReview = false },
+                    onBack = { showReviewOverlay = false },
                     onFinish = { result ->
                         quizResult = result
                         showQuizResult = true
-                        showWrongReview = false
+                        showReviewOverlay = false
                     },
                     onEditQuestion = onEditQuestion,
                     onDeleteQuestion = onDeleteQuestion
@@ -262,6 +274,7 @@ fun LearnHelperApp() {
                 BankDetailScreen(
                     bank = detailBank!!,
                     bankManager = bankManager,
+                    prefManager = prefManager,
                     onBack = {
                         showBankDetail = false
                         reloadQuestions()
@@ -274,7 +287,7 @@ fun LearnHelperApp() {
             }
         }
 
-        // Question edit overlay (edit existing or add new)
+        // Question edit overlay
         if (showEditScreen) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 QuestionEditScreen(
@@ -298,7 +311,7 @@ fun LearnHelperApp() {
             }
         }
 
-        // AI chat overlay (on top of everything)
+        // AI chat overlay
         if (showAiChat && aiChatQuestionDbId != 0L) {
             val question = questions.find { it.dbId == aiChatQuestionDbId }
             if (question != null) {
@@ -315,11 +328,11 @@ fun LearnHelperApp() {
         }
     }
 
-    // Delete confirmation dialog with related data info
     showDeleteDialog?.let { question ->
         val related = deleteRelatedData
         val relatedInfo = if (related != null && related.hasAny) {
             val parts = mutableListOf<String>()
+            if (related.favoriteCount > 0) parts.add("收藏标记")
             if (related.chatCount > 0) parts.add("${related.chatCount} 条对话记录")
             if (related.wrongCount > 0) parts.add("错题标记")
             if (related.explanationCount > 0) parts.add("AI 解析")
